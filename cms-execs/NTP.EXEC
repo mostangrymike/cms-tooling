@@ -1,0 +1,243 @@
+/* REXX */
+numeric digits 20
+/* NTP client for z/VM CMS - query NTP server, optionally set CP clock.
+ *
+ * Usage:
+ *   NTP server [options]
+ *   NTP pool.ntp.org
+ *   NTP pool.ntp.org (SET
+ *   NTP pool.ntp.org (SET DRYRUN
+ *   NTP 192.168.1.254 (PORT 123 SET
+ *
+ * Options:
+ *   ( SET      - issue CP SET DATE/TIME (requires privilege)
+ *   ( DRYRUN   - compute offset, do not set clock
+ *   ( PORT n   - UDP port (default 123)
+ *   ( TIMEOUT n - seconds (default 10)
+ *
+ * Output: server, stratum, offset ms, delay ms, server time, action.
+ * RC 0 ok, 1 usage/error, 2 network/error, 3 set failed.
+ */
+parse upper arg args
+parse arg server . '(' opts
+opts = strip(opts)
+if server = '' | server = '?' | server = '-H' | server = '--HELP' then do
+  call usage
+  exit 1
+end
+port = 123
+timeout = 10
+doSet = 0
+dryrun = 0
+do while opts \= ''
+  parse var opts tok opts
+  select
+    when tok = 'SET' then doSet = 1
+    when tok = 'DRYRUN' then dryrun = 1
+    when tok = 'PORT' then do; parse var opts port opts; end
+    when tok = 'TIMEOUT' then do; parse var opts timeout opts; end
+    otherwise nop
+  end
+end
+if datatype(port,'W') = 0 then do; say 'Bad PORT'; exit 1; end
+if datatype(timeout,'W') = 0 then do; say 'Bad TIMEOUT'; exit 1; end
+
+/* init sockets */
+parse value Socket('INITIALIZE','NTPCLIEN',2) with irc .
+if irc \= 0 & irc \= 2001 then do
+  say 'NTP: socket init failed rc='irc
+  exit 2
+end
+
+/* resolve */
+ip = resolve(server)
+if ip = '' then do
+  say 'NTP: cannot resolve' server
+  call Socket 'TERMINATE','NTPCLIEN'
+  exit 2
+end
+say 'NTP: server' server 'ip' ip 'port' port
+
+/* query */
+parse value ntpquery(ip, port, timeout) with rc offsetMs delayMs stratum srvEpoch .
+if rc \= 0 then do
+  say 'NTP: query failed rc='rc
+  call Socket 'TERMINATE','NTPCLIEN'
+  exit 2
+end
+tzs = gettzoffset()
+realOffsetMs = format((srvEpoch - (baseday(date('B'))+time('S')) + tzs) * 1000,,0)
+say 'NTP: stratum' stratum 'offset_ms' realOffsetMs 'delay_ms' delayMs
+say 'NTP: server_utc' epoch2iso(srvEpoch)
+
+if doSet = 0 & dryrun = 0 then do
+  say 'NTP: dry (no SET). Use (SET to apply.'
+  call Socket 'TERMINATE','NTPCLIEN'
+  exit 0
+end
+if dryrun = 1 then do
+  say 'NTP: DRYRUN - would set clock by' realOffsetMs 'ms'
+  call Socket 'TERMINATE','NTPCLIEN'
+  exit 0
+end
+
+/* apply */
+arc = applyOffset(srvEpoch)
+call Socket 'TERMINATE','NTPCLIEN'
+if arc \= 0 then exit 3
+say 'NTP: clock set applied'
+exit 0
+
+usage:
+  say 'Usage: NTP server (SET DRYRUN PORT n TIMEOUT n'
+  return
+
+/* --- resolve hostname to dotted quad --- */
+resolve: procedure
+  parse arg name
+  if datatype(translate(name,'000000000','123456789'), 'N') = 1 then do
+    if verify(name,'0123456789.') = 0 then return name
+  end
+  parse value Socket('GETHOSTBYNAME', name) with rc ip1 ip2 ip3 ip4
+  if rc \= 0 then return ''
+  /* find first valid IP */
+  do i = 1 to 4
+    ip = value('ip'i)
+    if ip = '' then iterate
+    if verify(ip,'0123456789.') = 0 & pos('.',ip) > 0 then return ip
+  end
+  return ''
+
+/* --- NTP query, returns: rc offsetMs delayMs stratum srvEpoch --- */
+ntpquery: procedure
+  parse arg ip, port, timeout
+  numeric digits 20
+  ntpDelta = 2208988800 /* seconds between 1900 and 1970 */
+  parse value Socket('SOCKET','AF_INET','SOCK_DGRAM','IPPROTO_UDP') with rc s
+  if rc \= 0 then return '2 0 0 0 0'
+  /* bind not required */
+  /* build 48-byte NTP request: LI=0 VN=4 Mode=3 => 0x23 */
+  pkt = d2c(35,1) || copies(d2c(0,1),47)
+  /* set transmit timestamp to now? optional; we use local send/recv */
+  t1 = time('S')
+  d1 = date('B')
+  /* send */
+  parse value Socket('SENDTO',s,pkt,'','AF_INET' port ip) with rc sent
+  if rc \= 0 then do
+    call Socket 'CLOSE',s
+    return '2 0 0 0 0'
+  end
+  /* recv (blocks; outer CMS timeout guards) */
+  parse value Socket('RECVFROM',s,512) with rc fam rport rip rlen rdata
+  t4s = time('S')
+  d4 = date('B')
+  call Socket 'CLOSE',s
+  if rc \= 0 | rlen < 48 then return '2 0 0 0 0'
+  /* parse response */
+  b1 = c2d(substr(rdata,1,1))
+  stratum = c2d(substr(rdata,2,1))
+  /* timestamps: bytes 33-40 recv, 41-48 transmit (1-based in REXX) */
+  /* NTP packet: 0-based: recv 32-39, xmit 40-47 => REXX 33-40, 41-48 */
+  t2 = ntp2epoch(substr(rdata,33,8), ntpDelta)
+  t3 = ntp2epoch(substr(rdata,41,8), ntpDelta)
+  /* local times in epoch seconds (approx, integer seconds) */
+  t1e = baseday(d1) + t1
+  t4e = baseday(d4) + t4s
+  /* offset = ((t2-t1) + (t3-t4)) / 2 ; delay = (t4-t1) - (t3-t2) */
+  offsetMs = format(((t2-t1e) + (t3-t4e)) / 2 * 1000,,0)
+  delayMs  = format(((t4e-t1e) - (t3-t2)) * 1000,,0)
+  return '0' offsetMs delayMs stratum format(t3,,0)
+
+/* --- NTP 64-bit timestamp (8 bytes) to Unix epoch seconds (float-ish) --- */
+ntp2epoch: procedure
+  parse arg ts, delta
+  numeric digits 20
+  if length(ts) < 8 then return 0
+  sec = c2d(substr(ts,1,4))
+  frac = c2d(substr(ts,5,4))
+  if sec = 0 then return 0
+  /* epoch seconds */
+  e = sec - delta + (frac / 4294967296)
+  return e
+
+/* --- REXX date('B') + time('S') to Unix epoch seconds --- */
+baseday: procedure
+  parse arg bday
+  numeric digits 20
+  /* REXX base day 1 = 0001-01-01; Unix epoch 1970-01-01 = 719162 */
+  return (bday - 719162) * 86400
+
+/* --- epoch seconds to ISO UTC --- */
+epoch2iso: procedure
+  parse arg e
+  numeric digits 20
+  if e = 0 then return '0'
+  e = format(e,,0)
+  /* convert via REXX: use date/time from base */
+  /* days since 0001-01-01 */
+  bday = 719162 + (e % 86400)
+  sec  = e // 86400
+  if sec < 0 then do; sec = sec + 86400; bday = bday - 1; end
+  d = date('S', bday, 'B')
+  hh = sec % 3600
+  mm = (sec // 3600) % 60
+  ss = sec // 60
+  return substr(d,1,4)'-'substr(d,5,2)'-'substr(d,7,2),
+         || 'T'right(hh,2,'0')':'right(mm,2,'0')':'right(ss,2,'0')'Z'
+
+/* --- apply NTP UTC epoch to CP clock (local via active TZ) --- */
+applyOffset: procedure
+  parse arg srvEpoch
+  numeric digits 20
+  tz = gettzoffset()
+  say 'NTP: tz offset sec' tz
+  target = format(srvEpoch + tz,,0)
+  bday = 719162 + (target % 86400)
+  sec  = target // 86400
+  if sec < 0 then do; sec = sec + 86400; bday = bday - 1; end
+  d = date('S', bday, 'B') /* yyyymmdd */
+  hh = right(sec % 3600,2,'0')
+  mm = right((sec // 3600) % 60,2,'0')
+  ss = right(sec // 60,2,'0')
+  mmddyyyy = substr(d,5,2)'/'substr(d,7,2)'/'substr(d,1,4)
+  yyyy_mm_dd = substr(d,1,4)'-'substr(d,5,2)'-'substr(d,7,2)
+  timestr = hh':'mm':'ss
+  say 'NTP: target local' mmddyyyy timestr
+
+  /* Try CP SET VTOD (virtual TOD) - needs TODENABLE */
+  'CP SET VTOD DATE' mmddyyyy 'TIME' timestr
+  if rc = 0 then do
+    say 'NTP: set via CP SET VTOD'
+    return 0
+  end
+  say 'NTP: SET VTOD failed rc='rc
+
+  /* Try CP SET TIME (not on all z/VM levels) */
+  'CP SET TIME' timestr
+  if rc = 0 then do
+    say 'NTP: set via CP SET TIME'
+    return 0
+  end
+  say 'NTP: SET TIME failed rc='rc
+
+  say 'NTP: no supported CP clock-set command succeeded'
+  say 'NTP: may need TODENABLE dir option or STP/HMC clock set'
+  return 3
+
+/* --- active CP timezone offset in seconds (east positive) --- */
+gettzoffset: procedure
+  numeric digits 20
+  /* default 0 */
+  off = 0
+  'PIPE CP QUERY TIMEZONE | LOCATE /Active/ | VAR TZL'
+  if rc \= 0 | strip(tzl) = '' then return 0
+  /* format: CST     West     06.00.00  Active */
+  parse upper var tzl . dir hhmmss .
+  parse var hhmmss hh '.' mm '.' ss
+  if datatype(hh,'W')=0 then return 0
+  if datatype(mm,'W')=0 then mm=0
+  if datatype(ss,'W')=0 then ss=0
+  secs = hh*3600 + mm*60 + ss
+  if dir = 'WEST' then secs = -secs
+  /* EAST or WEST */
+  return secs
