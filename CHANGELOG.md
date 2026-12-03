@@ -4,6 +4,13 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Extend `https_proxy.py` for cms-git: accept POST with a `Content-Length`
+  body capped by `--max-body`, accept origin-form requests whose `Host`
+  header names the target, and add `--forward-authorization`. cms-git now
+  defaults to `192.168.200.1:8444` in `GIT.EXEC`, so clone, fetch, and push
+  use the generic proxy instead of the GitHub-only bridge. Eighteen proxy
+  tests pass; 143 tests and the offline build pass.
+
 - Add `https_proxy.py` and `HTTPGET -p`: a general host-side HTTPS fetch
   proxy. The guest sends absolute-form plain HTTP; the host verifies the
   upstream certificate and streams the response. GET/HEAD only, no request

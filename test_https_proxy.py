@@ -1,4 +1,4 @@
-"""Tests for the generic HTTPS fetch proxy."""
+"""Tests for the generic HTTPS proxy."""
 from __future__ import annotations
 
 import http.server
@@ -32,17 +32,27 @@ class _TlsHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def do_GET(self):
+    def _reply(self, body: bytes) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(BODY)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(BODY)
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/auth":
+            self._reply(self.headers.get("Authorization", "none").encode())
+        else:
+            self._reply(BODY)
 
     def do_HEAD(self):
         self.send_response(200)
         self.send_header("Content-Length", str(len(BODY)))
         self.end_headers()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        self._reply(b"posted:" + self.rfile.read(length))
 
 
 def _certificate(directory: Path) -> tuple[Path, Path]:
@@ -111,15 +121,22 @@ class HttpsProxyTests(unittest.TestCase):
                 chunks.append(chunk)
         return b"".join(chunks)
 
+    def request(self, port: int, *, method: str = "GET",
+                target: str | None = None, host: str | None = None,
+                headers: bytes = b"", body: bytes = b"") -> bytes:
+        if target is None:
+            target = f"https://127.0.0.1:{self.upstream_port}/hello"
+        if host is None:
+            host = f"127.0.0.1:{self.upstream_port}"
+        head = (f"{method} {target} HTTP/1.1\r\n"
+                f"Host: {host}\r\n"
+                "User-Agent: test\r\n"
+                "Accept: */*\r\n").encode()
+        return self.exchange(port, head + headers + b"\r\n" + body)
+
     def fetch(self, port: int, host: str | None = None,
               method: str = "GET", extra: bytes = b"") -> bytes:
-        target = f"https://127.0.0.1:{self.upstream_port}/hello"
-        host = host if host is not None else f"127.0.0.1:{self.upstream_port}"
-        request = (f"{method} {target} HTTP/1.1\r\n"
-                   f"Host: {host}\r\n"
-                   "User-Agent: test\r\n"
-                   "Accept: */*\r\n").encode() + extra + b"\r\n"
-        return self.exchange(port, request)
+        return self.request(port, method=method, host=host, headers=extra)
 
     def test_get_through_tls(self):
         response = self.fetch(self.start())
@@ -131,11 +148,59 @@ class HttpsProxyTests(unittest.TestCase):
         self.assertTrue(response.startswith(b"HTTP/1.1 200"), response[:80])
         self.assertNotIn(BODY, response)
 
+    def test_post_through_tls(self):
+        payload = b"want deadbeef\n"
+        response = self.request(
+            self.start(), method="POST",
+            target=f"https://127.0.0.1:{self.upstream_port}/upload",
+            headers=f"Content-Type: text/plain\r\n"
+                    f"Content-Length: {len(payload)}\r\n".encode(),
+            body=payload)
+        self.assertTrue(response.startswith(b"HTTP/1.1 200"), response[:80])
+        self.assertTrue(response.endswith(b"posted:" + payload),
+                        response[-120:])
+
+    def test_origin_form_get(self):
+        response = self.request(self.start(), target="/hello")
+        self.assertTrue(response.startswith(b"HTTP/1.1 200"), response[:80])
+        self.assertTrue(response.endswith(BODY), response[-80:])
+
+    def test_origin_form_post(self):
+        payload = b"abc"
+        response = self.request(
+            self.start(), method="POST", target="/upload",
+            headers=f"Content-Length: {len(payload)}\r\n".encode(),
+            body=payload)
+        self.assertTrue(response.endswith(b"posted:" + payload),
+                        response[-120:])
+
+    def test_post_without_length_rejected(self):
+        response = self.request(self.start(), method="POST", target="/upload")
+        self.assertIn(b"411", response)
+
+    def test_post_too_large_rejected(self):
+        port = self.start("--max-body", "1024")
+        response = self.request(
+            port, method="POST", target="/upload",
+            headers=b"Content-Length: 2048\r\n", body=b"x" * 2048)
+        self.assertIn(b"413", response)
+
+    def test_authorization_not_forwarded(self):
+        response = self.request(self.start(), target="/auth",
+                                headers=b"Authorization: Basic xyz\r\n")
+        self.assertTrue(response.endswith(b"none"), response[-80:])
+
+    def test_authorization_forwarded(self):
+        response = self.request(self.start("--forward-authorization"),
+                                target="/auth",
+                                headers=b"Authorization: Basic xyz\r\n")
+        self.assertTrue(response.endswith(b"Basic xyz"), response[-80:])
+
     def test_plain_http_target_rejected(self):
         port = self.start()
-        request = (f"GET http://127.0.0.1:{self.upstream_port}/ HTTP/1.1\r\n"
-                   f"Host: 127.0.0.1:{self.upstream_port}\r\n\r\n").encode()
-        self.assertIn(b"400", self.exchange(port, request))
+        response = self.request(
+            port, target=f"http://127.0.0.1:{self.upstream_port}/")
+        self.assertIn(b"400", response)
 
     def test_private_target_rejected_without_cidr(self):
         args = https_proxy.parse_args([
@@ -153,12 +218,8 @@ class HttpsProxyTests(unittest.TestCase):
         response = self.fetch(server.server_address[1])
         self.assertIn(b"403", response)
 
-    def test_body_rejected(self):
+    def test_get_body_rejected(self):
         response = self.fetch(self.start(), extra=b"Content-Length: 3\r\n")
-        self.assertIn(b"400", response)
-
-    def test_host_mismatch_rejected(self):
-        response = self.fetch(self.start(), host="example.com")
         self.assertIn(b"400", response)
 
     def test_duplicate_host_rejected(self):
@@ -174,8 +235,12 @@ class HttpsProxyTests(unittest.TestCase):
                               extra=b"Transfer-Encoding: chunked\r\n")
         self.assertIn(b"400", response)
 
+    def test_host_mismatch_rejected(self):
+        response = self.fetch(self.start(), host="example.com")
+        self.assertIn(b"400", response)
+
     def test_method_rejected(self):
-        response = self.fetch(self.start(), method="POST")
+        response = self.fetch(self.start(), method="PUT")
         self.assertIn(b"405", response)
 
     def test_peer_rejected(self):

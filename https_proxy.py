@@ -1,10 +1,11 @@
-"""Generic HTTPS fetch proxy for the z/VM guest.
+"""Generic HTTPS proxy for the z/VM guest.
 
 The guest speaks plain HTTP to this process.  This process makes the TLS
 connection, verifies the upstream certificate, and streams the response back.
-Only GET and HEAD are accepted and request bodies are refused.  Targets must
-resolve to public addresses unless --allow-cidr explicitly permits an
-internal range.
+GET, HEAD, and POST are accepted.  POST bodies must use Content-Length and are
+capped by --max-body.  Targets may be absolute-form URLs or origin-form paths
+whose Host header names the target.  Targets must resolve to public addresses
+unless --allow-cidr explicitly permits an internal range.
 """
 from __future__ import annotations
 
@@ -31,8 +32,9 @@ from github_tls_bridge import (
 )
 
 MAX_HEADER_DEFAULT = 65536
-ALLOWED_METHODS = {"GET", "HEAD"}
-FORWARDED_HEADERS = {"user-agent", "accept", "range"}
+MAX_BODY_DEFAULT = 268435456
+ALLOWED_METHODS = {"GET", "HEAD", "POST"}
+FORWARDED_HEADERS = {"user-agent", "accept", "range", "content-type"}
 
 
 def target_url(target: str) -> tuple[str, int, str]:
@@ -60,7 +62,8 @@ def target_url(target: str) -> tuple[str, int, str]:
     return host, port, path
 
 
-def check_host_header(headers, host: str, port: int) -> None:
+def host_header_target(headers) -> tuple[str, int]:
+    """Return (host, port) named by the single Host header."""
     values = header_values(headers, "host")
     if len(values) != 1:
         raise BridgeError(400, "exactly one Host header is required")
@@ -69,20 +72,60 @@ def check_host_header(headers, host: str, port: int) -> None:
         parsed = urllib.parse.urlsplit("//" + value)
     except ValueError as exc:
         raise BridgeError(400, "malformed Host header") from exc
-    if (parsed.hostname or "").lower() != host.lower():
+    host = parsed.hostname
+    if not host:
+        raise BridgeError(400, "Host header has no host")
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise BridgeError(400, "Host header has a bad port") from exc
+    return host, port
+
+
+def request_target(target: str, headers) -> tuple[str, int, str]:
+    """Return (host, port, origin-form path) for absolute- or origin-form."""
+    host, port = host_header_target(headers)
+    if target.startswith("/"):
+        return host, port, target
+    absolute_host, absolute_port, path = target_url(target)
+    if absolute_host.lower() != host.lower() or absolute_port != port:
         raise BridgeError(400, "Host header does not match target")
-    if parsed.port not in (None, port):
-        raise BridgeError(400, "Host header port does not match target")
+    return absolute_host, absolute_port, path
 
 
-def check_no_body(headers) -> None:
+def request_body_length(method: str, headers, limit: int) -> int:
     if header_get(headers, "transfer-encoding"):
-        raise BridgeError(400, "request bodies are not supported")
+        raise BridgeError(400, "chunked request bodies are not supported")
     lengths = header_values(headers, "content-length")
     if len(lengths) > 1:
         raise BridgeError(400, "duplicate Content-Length")
-    if lengths and lengths[0] != "0":
+    if not lengths:
+        if method == "POST":
+            raise BridgeError(411, "Content-Length is required")
+        return 0
+    value = lengths[0]
+    if not value or any(ch not in "0123456789" for ch in value):
+        raise BridgeError(400, "invalid Content-Length")
+    length = int(value)
+    if method in ("GET", "HEAD") and length != 0:
         raise BridgeError(400, "request bodies are not supported")
+    if length > limit:
+        raise BridgeError(413, "request body too large")
+    return length
+
+
+def send_body(client: socket.socket, tls: ssl.SSLSocket,
+              rest: bytes, length: int) -> None:
+    pending = rest[:length]
+    remaining = length - len(pending)
+    if pending:
+        tls.sendall(pending)
+    while remaining:
+        chunk = client.recv(min(65536, remaining))
+        if not chunk:
+            raise BridgeError(400, "client closed before request body")
+        tls.sendall(chunk)
+        remaining -= len(chunk)
 
 
 def address_allowed(ip, nets) -> bool:
@@ -129,13 +172,12 @@ def forward(client: socket.socket, addr: tuple, args, context: ssl.SSLContext) -
     if args.allow_peer and addr[0] != args.allow_peer:
         raise BridgeError(403, "peer is not allowed")
     client.settimeout(args.idle_timeout or None)
-    head, _rest = read_request_head(client, args.max_header)
+    head, rest = read_request_head(client, args.max_header)
     method, target, _version, headers = parse_request_head(head)
     if method not in ALLOWED_METHODS:
-        raise BridgeError(405, "only GET and HEAD are supported")
-    host, port, path = target_url(target)
-    check_host_header(headers, host, port)
-    check_no_body(headers)
+        raise BridgeError(405, "only GET, HEAD, and POST are supported")
+    host, port, path = request_target(target, headers)
+    length = request_body_length(method, headers, args.max_body)
     if args.allow_host and host.lower() not in args.allow_host:
         raise BridgeError(403, "target host is not allowed")
 
@@ -149,18 +191,27 @@ def forward(client: socket.socket, addr: tuple, args, context: ssl.SSLContext) -
         tls.settimeout(args.idle_timeout or None)
         out = [(name, value) for name, value in headers
                if name.lower() in FORWARDED_HEADERS]
+        if args.forward_authorization:
+            auth = header_values(headers, "authorization")
+            if len(auth) > 1:
+                raise BridgeError(400, "duplicate Authorization")
+            if auth:
+                out.append(("Authorization", auth[0]))
         host_header = host if ":" not in host else f"[{host}]"
         if port != 443:
             host_header = f"{host_header}:{port}"
         out.insert(0, ("Host", host_header))
         out.append(("Accept-Encoding", "identity"))
         out.append(("Connection", "close"))
+        if method == "POST":
+            out.append(("Content-Length", str(length)))
         tls.sendall(build_request_head(method, path, "HTTP/1.1", out))
+        send_body(client, tls, rest, length)
         deadline = (time.monotonic() + args.total_timeout
                     if args.total_timeout else None)
         received = relay(tls, client, f"peer={peer} upstream>client",
                          args.idle_timeout, deadline)
-        log(f"fetch peer={peer} host={host} bytes={received}")
+        log(f"fetch peer={peer} host={host} method={method} bytes={received}")
     finally:
         closing = tls if tls is not None else upstream
         try:
@@ -221,6 +272,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--ca-file", default=os.environ.get("HTTPS_PROXY_CA_FILE"),
                     help="optional CA bundle for upstream certificates")
     ap.add_argument("--max-header", type=int, default=MAX_HEADER_DEFAULT)
+    ap.add_argument("--max-body", type=int, default=MAX_BODY_DEFAULT,
+                    help="largest accepted request body in bytes")
+    ap.add_argument("--forward-authorization", action="store_true",
+                    help="forward the guest Authorization header upstream")
     ap.add_argument("--max-connections", type=int, default=8)
     ap.add_argument("--connect-timeout", type=float, default=15.0)
     ap.add_argument("--idle-timeout", type=float, default=60.0)
@@ -240,6 +295,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise SystemExit("--port must be between 1 and 65535")
     if args.max_header < 1024:
         raise SystemExit("--max-header must be at least 1024")
+    if not 1024 <= args.max_body <= 8 * 1024 ** 3:
+        raise SystemExit("--max-body must be between 1024 and 8589934592")
     if not 1 <= args.max_connections <= 1024:
         raise SystemExit("--max-connections must be between 1 and 1024")
     if not 0 < args.connect_timeout <= 86400:

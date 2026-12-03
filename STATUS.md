@@ -27,10 +27,11 @@ disagrees with this page, this page wins. Last updated 2026-11-26.
   lifecycle (`cms_mdisk_*`).
 - Host-side plain-HTTP-to-HTTPS gateways. `github_tls_bridge.py` enforces
   GitHub smart-HTTP policy and credentials on `192.168.200.1:8443`.
-  `https_proxy.py` fetches arbitrary public HTTPS GET/HEAD on
+  `https_proxy.py` fetches arbitrary public HTTPS with GET, HEAD, and POST on
   `192.168.200.1:8444`, verifies upstream certificates, rejects non-public
-  targets unless `--allow-cidr` permits them, and accepts only the guest peer.
-  CMS-side use is proven: `HTTPGET` fetched `https://example.com/`,
+  targets unless `--allow-cidr` permits them, accepts only the guest peer, and
+  optionally forwards the guest `Authorization`. cms-git defaults to this
+  endpoint. CMS-side use is proven: `HTTPGET` fetched `https://example.com/`,
   `https://api.github.com/`, and a `git-upload-pack` ref advertisement through
   the gateways.
 - CMS↔BFS ASCII text bridge (`cms-execs/CMS2BFS.EXEC`, `cms-execs/BFS2CMS.EXEC`)

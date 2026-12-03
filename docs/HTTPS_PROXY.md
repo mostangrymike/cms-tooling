@@ -1,12 +1,13 @@
-# HTTPS fetch proxy
+# HTTPS proxy
 
 The z/VM 6.3 guest cannot complete a modern TLS handshake (TLS 1.2 ceiling,
 no SNI or ECDHE). `https_proxy.py` runs on the workstation, terminates TLS
-there, and speaks plain HTTP to the guest. The guest only needs `HTTPGET`.
+there, and speaks plain HTTP to the guest. The guest needs only `HTTPGET` or
+the cms-git client.
 
 This is separate from `github_tls_bridge.py`: the bridge enforces GitHub
 smart-HTTP policy and credentials. This proxy fetches arbitrary public HTTPS
-resources with GET and HEAD.
+resources with GET, HEAD, and POST.
 
 ## Run
 
@@ -14,6 +15,15 @@ resources with GET and HEAD.
 .venv/bin/python https_proxy.py \
   --bind 192.168.200.1 --port 8444 \
   --allow-peer 192.168.200.2
+```
+
+For cms-git push, add `--forward-authorization` so the guest-supplied GitHub
+credential reaches the target. For large packs, raise `--total-timeout`.
+
+```sh
+.venv/bin/python https_proxy.py \
+  --bind 192.168.200.1 --port 8444 --allow-peer 192.168.200.2 \
+  --forward-authorization --max-body 1073741824 --total-timeout 3600
 ```
 
 Defaults match the tunnel: bind `192.168.200.1:8444`, accept only the guest
@@ -30,18 +40,33 @@ HTTPGET https://api.github.com/ -p 192.168.200.1:8444 -o GHAPI.JSON
 `-p` defaults to port `8444` if omitted. Redirects are followed by `HTTPGET`;
 the proxy relays the 3xx response unchanged.
 
+cms-git now defaults to `192.168.200.1:8444` in `GIT.EXEC` (`readbridge`).
+Override with one `GITBRIDG CONFIG` record:
+
+```text
+BRIDGE 192.168.200.1 8444
+```
+
 ## Wire protocol
 
-The guest sends an absolute-form request to the proxy:
+The guest may send an absolute-form request:
 
 ```http
 GET https://example.com/path?q=1 HTTP/1.1
 Host: example.com
 ```
 
-The proxy checks that `Host` matches the target, resolves the target, verifies
-that every resolved address is allowed, connects with SNI and certificate
-verification, and forwards an origin-form request upstream:
+It may also send an origin-form request whose `Host` header names the target,
+which is what cms-git does:
+
+```http
+GET /owner/repo.git/info/refs?service=git-upload-pack HTTP/1.1
+Host: github.com
+```
+
+The proxy checks the target, resolves it, verifies that every resolved address
+is allowed, connects with SNI and certificate verification, and forwards an
+origin-form request upstream:
 
 ```http
 GET /path?q=1 HTTP/1.1
@@ -50,8 +75,13 @@ Accept-Encoding: identity
 Connection: close
 ```
 
-Only `User-Agent`, `Accept`, and `Range` are copied from the guest. Credentials
-and cookies are not forwarded.
+Only `User-Agent`, `Accept`, `Range`, and `Content-Type` are copied from the
+guest. `Authorization` is copied only with `--forward-authorization`. Cookies
+are never forwarded.
+
+POST bodies use `Content-Length`; chunked request bodies are refused. The
+proxy streams the body upstream without buffering it whole and caps it with
+`--max-body` (default 256 MiB).
 
 ## Safety rails
 
@@ -61,8 +91,9 @@ and cookies are not forwarded.
 | Client | guest peer only | `--allow-peer ""` accepts any |
 | Target address | public (`ipaddress.is_global`) | `--allow-cidr 10.0.0.0/8` |
 | Target host | any public host | `--allow-host example.com` |
-| Methods | GET, HEAD | not configurable |
-| Request body | refused | not configurable |
+| Methods | GET, HEAD, POST | not configurable |
+| Request body | Content-Length, capped | `--max-body` |
+| Guest Authorization | dropped | `--forward-authorization` |
 | TLS verification | required | `--ca-file` for a private CA |
 
 The proxy resolves the name, checks the resolved addresses, and connects to a
@@ -71,7 +102,8 @@ connection to a private address. It does not follow redirects itself.
 
 ## Limits
 
-- GET and HEAD only; no POST or PUT.
+- GET, HEAD, and POST only; no PUT or DELETE.
+- Chunked request bodies are refused.
 - Responses are streamed unchanged. `HTTPGET` still treats the body as text
   and translates it to EBCDIC, so binary downloads are not supported yet.
 - No per-request authentication token. Access control is the tunnel address
@@ -85,5 +117,6 @@ connection to a private address. It does not follow redirects itself.
 ```
 
 The suite starts a local TLS server with a throwaway certificate and checks
-GET, HEAD, redirect-free relay, body rejection, Host mismatch, method
-rejection, peer rejection, host allowlisting, and the private-address guard.
+GET, HEAD, POST, origin-form requests, body rejection, body-size refusal,
+Authorization forwarding, Host mismatch, method rejection, peer rejection,
+host allowlisting, and the private-address guard.
