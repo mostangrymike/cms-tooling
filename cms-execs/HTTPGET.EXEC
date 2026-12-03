@@ -1,7 +1,7 @@
 /* HTTPGET EXEC - plain HTTP GET for z/VM CMS using REXX Sockets         */
-/* usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host] [-q] */
+/* usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host] [-b] */
 /* http is direct; https needs -p and a host TLS proxy (https_proxy.py). */
-/* Body is text: translated to EBCDIC; binary downloads are not.         */
+/* Text is translated to EBCDIC; -b writes the body bytes unchanged.     */
 parse arg args
 url = ''
 outid = ''
@@ -10,10 +10,13 @@ proxy = ''
 proxyhost = ''
 proxyport = ''
 quiet = 0
+binary = 0
+ftdef = 0
 do while args \= ''
   parse var args w args
   select
     when w = '-q' then quiet = 1
+    when w = '-b' then binary = 1
     when w = '-p' then do
       parse var args w args
       if w = '' then call usage
@@ -136,7 +139,10 @@ if outid = '' then do
   ft = ''
   fm = 'A'
   if rest \= '' then parse var rest ft '.' fm
-  if ft = '' then ft = 'TXT'
+  if ft = '' then do
+    ft = 'TXT'
+    ftdef = 1
+  end
   if fm = '' then fm = 'A'
 end
 else do
@@ -144,7 +150,10 @@ else do
   ft = ''
   fm = 'A'
   if rest \= '' then parse var rest ft '.' fm
-  if ft = '' then ft = 'TXT'
+  if ft = '' then do
+    ft = 'TXT'
+    ftdef = 1
+  end
   if fm = '' then fm = 'A'
 end
 fn = cmsname(fn)
@@ -152,21 +161,37 @@ ft = cmsname(ft)
 fm = translate(fm)
 if fm = '' then fm = 'A'
 if fn = '' then fn = 'INDEX'
-/* body bytes stay as received (ASCII); split on LF */
+if binary & ftdef then ft = 'BIN'
+/* body bytes stay as received (ASCII); text mode splits on LF */
 n = 0
-do while length(body) > 0
-  p = pos('0A'x, body)
-  if p = 0 then do
+if binary then do
+  do while length(body) > 0
     n = n + 1
-    rec.n = atoe(body)
-    body = ''
+    if length(body) > 32768 then do
+      rec.n = left(body, 32768)
+      body = substr(body, 32769)
+    end
+    else do
+      rec.n = body
+      body = ''
+    end
   end
-  else do
-    line = left(body, p - 1)
-    body = substr(body, p + 1)
-    if right(line, 1) = '0D'x then line = left(line, length(line) - 1)
-    n = n + 1
-    rec.n = atoe(line)
+end
+else do
+  do while length(body) > 0
+    p = pos('0A'x, body)
+    if p = 0 then do
+      n = n + 1
+      rec.n = atoe(body)
+      body = ''
+    end
+    else do
+      line = left(body, p - 1)
+      body = substr(body, p + 1)
+      if right(line, 1) = '0D'x then line = left(line, length(line) - 1)
+      n = n + 1
+      rec.n = atoe(line)
+    end
   end
 end
 rec.0 = n
@@ -182,11 +207,13 @@ if quiet = 0 then ,
 exit 0
 
 usage:
-  say 'usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host] [-q]'
+  say 'usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]]'
+  say '       [-h host] [-b] [-q]'
   say '  http is direct; https needs -p and the host TLS proxy'
   say '  -o names the CMS file; default comes from the last path segment'
   say '  -p is the proxy host[:port], default port 8444'
   say '  -h overrides the Host header'
+  say '  -b writes raw body bytes; default translates text to EBCDIC'
   exit 4
 
 /* validate the initial url and its proxy requirement */

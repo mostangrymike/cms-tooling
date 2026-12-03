@@ -63,8 +63,8 @@ Verified environment facts are in `docs/OE_BFS.md` and
   `api.github.com`, and a `git-upload-pack` advertisement. POST with a capped
   `Content-Length` body and origin-form requests let cms-git clone, fetch, and
   push through the same proxy; `--forward-authorization` carries the guest
-  credential. Remaining: chunked request bodies, PUT/DELETE, binary responses,
-  and per-request auth tokens. Do not attempt native TLS.
+  credential. Remaining: chunked request bodies, PUT/DELETE, and
+  per-request auth tokens. Do not attempt native TLS.
 - **Agent harness.** Shell loop that uses `cms` for build and publish, with an
   append-only audit log. Never run generated code in the agent guest; use a
   separate userid with read-only links and CPU/storage caps.

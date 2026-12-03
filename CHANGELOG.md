@@ -4,6 +4,13 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Add `HTTPGET -b` for binary downloads: write the body bytes unchanged
+  instead of translating to EBCDIC, split into 32768-byte CMS records, and
+  default the filetype to `BIN` when none is given. Verified from CMS with a
+  256-byte `0x00..0xFF` body (one record, exact head/tail, LF preserved) and a
+  100000-byte body (4 records, exact total, final record 1696 bytes). Text
+  mode is unchanged.
+
 - Extend `https_proxy.py` for cms-git: accept POST with a `Content-Length`
   body capped by `--max-body`, accept origin-form requests whose `Host`
   header names the target, and add `--forward-authorization`. cms-git now

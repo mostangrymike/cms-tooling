@@ -33,7 +33,8 @@ disagrees with this page, this page wins. Last updated 2026-11-26.
   optionally forwards the guest `Authorization`. cms-git defaults to this
   endpoint. CMS-side use is proven: `HTTPGET` fetched `https://example.com/`,
   `https://api.github.com/`, and a `git-upload-pack` ref advertisement through
-  the gateways.
+  the gateways. `HTTPGET -b` writes binary bodies unchanged and is verified
+  with 256- and 100000-byte byte-range payloads.
 - CMS↔BFS ASCII text bridge (`cms-execs/CMS2BFS.EXEC`, `cms-execs/BFS2CMS.EXEC`)
   built on `OPENVM PUTBFS`/`GETBFS` with explicit `1047`↔`819` translation;
   round trips verified byte-exact.

@@ -104,8 +104,9 @@ connection to a private address. It does not follow redirects itself.
 
 - GET, HEAD, and POST only; no PUT or DELETE.
 - Chunked request bodies are refused.
-- Responses are streamed unchanged. `HTTPGET` still treats the body as text
-  and translates it to EBCDIC, so binary downloads are not supported yet.
+- Responses are streamed unchanged. `HTTPGET` translates text to EBCDIC by
+  default; `HTTPGET -b` writes the body bytes unchanged, so binary downloads
+  are supported. Binary output is split into 32768-byte CMS records.
 - No per-request authentication token. Access control is the tunnel address
   and the allowed peer.
 - Upstream timeouts default to 15 s connect, 60 s idle, 300 s total.
