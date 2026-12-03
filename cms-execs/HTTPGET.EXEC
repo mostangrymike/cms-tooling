@@ -1,0 +1,382 @@
+/* HTTPGET EXEC - plain HTTP GET for z/VM CMS using REXX Sockets         */
+/* usage: HTTPGET url [-o fn[.ft[.fm]]] [-q]                             */
+/* https is not implemented here; point it at the host TLS bridge.       */
+/* Body is text: translated to EBCDIC; binary downloads are not.         */
+parse arg args
+url = ''
+outid = ''
+hosthdr = ''
+quiet = 0
+do while args \= ''
+  parse var args w args
+  select
+    when w = '-q' then quiet = 1
+    when w = '-h' then do
+      parse var args w args
+      if w = '' then call usage
+      hosthdr = w
+    end
+    when w = '-o' then do
+      parse var args w args
+      if w = '' then call usage
+      outid = w
+    end
+    otherwise do
+      if url = '' then url = w
+      else call usage
+    end
+  end
+end
+if url = '' then call usage
+/* EBCDIC 037 <-> ASCII; the socket layer does no translation */
+asc = x2c('000102039C09867F978D8E0B0C0D0E0F101112139D8508871819928F') || ,
+  x2c('1C1D1E1F80818283840A171B88898A8B8C0506079091169394959604') || ,
+  x2c('98999A9B14159E1A20A0E2E4E0E1E3E5E7F1A22E3C282B7C26E9EAEB') || ,
+  x2c('E8EDEEEFECDF21242A293BAC2D2FC2C4C0C1C3C5C7D1A62C255F3E3F') || ,
+  x2c('F8C9CACBC8CDCECFCC603A2340273D22D8616263646566676869ABBB') || ,
+  x2c('F0FDFEB1B06A6B6C6D6E6F707172AABAE6B8C6A4B57E737475767778') || ,
+  x2c('797AA1BFD0DDDEAE5EA3A5B7A9A7B6BCBDBE5B5DAFA8B4D77B414243') || ,
+  x2c('444546474849ADF4F6F2F3F57D4A4B4C4D4E4F505152B9FBFCF9FAFF') || ,
+  x2c('5CF7535455565758595AB2D4D6D2D3D530313233343536373839B3DB') || ,
+  x2c('DCD9DA9F')
+ebc = x2c('000102030405060708090A0B0C0D0E0F101112131415161718191A1B') || ,
+  x2c('1C1D1E1F202122232425262728292A2B2C2D2E2F3031323334353637') || ,
+  x2c('38393A3B3C3D3E3F404142434445464748494A4B4C4D4E4F50515253') || ,
+  x2c('5455565758595A5B5C5D5E5F606162636465666768696A6B6C6D6E6F') || ,
+  x2c('707172737475767778797A7B7C7D7E7F808182838485868788898A8B') || ,
+  x2c('8C8D8E8F909192939495969798999A9B9C9D9E9FA0A1A2A3A4A5A6A7') || ,
+  x2c('A8A9AAABACADAEAFB0B1B2B3B4B5B6B7B8B9BABBBCBDBEBFC0C1C2C3') || ,
+  x2c('C4C5C6C7C8C9CACBCCCDCECFD0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF') || ,
+  x2c('E0E1E2E3E4E5E6E7E8E9EAEBECEDEEEFF0F1F2F3F4F5F6F7F8F9FAFB') || ,
+  x2c('FCFDFEFF')
+crlf = '0D25'x
+call stripurl
+if neterr \= '' then do
+  say 'HTTPGET:' neterr
+  exit 4
+end
+parse value Socket('INITIALIZE','HTTPGET',4) with irc .
+if irc \= 0 & irc \= 2001 & irc \= 2004 then do
+  say 'HTTPGET: socket init failed rc='irc
+  exit 20
+end
+hop = 0
+do while 1
+  hop = hop + 1
+  if hop > 6 then do
+    say 'HTTPGET: too many redirects'
+    call Socket 'TERMINATE','HTTPGET'
+    exit 20
+  end
+  ip = resolve(host)
+  if ip = '' then do
+    say 'HTTPGET: cannot resolve' host
+    call Socket 'TERMINATE','HTTPGET'
+    exit 20
+  end
+  neterr = ''
+  call do_request
+  if neterr \= '' then do
+    say 'HTTPGET:' neterr
+    call Socket 'TERMINATE','HTTPGET'
+    exit 20
+  end
+  if code >= 300 & code < 400 & loc \= '' then do
+    call nexturl
+    iterate
+  end
+  leave
+end
+call Socket 'TERMINATE','HTTPGET'
+bbytes = length(body)
+if code < 200 | code >= 300 then do
+  say 'HTTPGET:' code reason
+  exit 20
+end
+if outid = '' then do
+  nm = path
+  q = pos('?', nm)
+  if q > 0 then nm = left(nm, q - 1)
+  q = lastpos('/', nm)
+  if q > 0 then nm = substr(nm, q + 1)
+  if nm = '' then nm = 'INDEX.HTML'
+  parse var nm fn '.' rest
+  ft = ''
+  fm = 'A'
+  if rest \= '' then parse var rest ft '.' fm
+  if ft = '' then ft = 'TXT'
+  if fm = '' then fm = 'A'
+end
+else do
+  parse var outid fn '.' rest
+  ft = ''
+  fm = 'A'
+  if rest \= '' then parse var rest ft '.' fm
+  if ft = '' then ft = 'TXT'
+  if fm = '' then fm = 'A'
+end
+fn = cmsname(fn)
+ft = cmsname(ft)
+fm = translate(fm)
+if fm = '' then fm = 'A'
+if fn = '' then fn = 'INDEX'
+/* body bytes stay as received (ASCII); split on LF */
+n = 0
+do while length(body) > 0
+  p = pos('0A'x, body)
+  if p = 0 then do
+    n = n + 1
+    rec.n = atoe(body)
+    body = ''
+  end
+  else do
+    line = left(body, p - 1)
+    body = substr(body, p + 1)
+    if right(line, 1) = '0D'x then line = left(line, length(line) - 1)
+    n = n + 1
+    rec.n = atoe(line)
+  end
+end
+rec.0 = n
+'ERASE' fn ft fm
+if n = 0 then 'EXECIO 1 DISKW' fn ft fm '(FINIS STRING'
+else 'PIPE stem rec. | >' fn ft fm
+if rc \= 0 then do
+  say 'HTTPGET: write failed rc='rc
+  exit 40
+end
+if quiet = 0 then ,
+  say 'HTTPGET:' code reason '(' bbytes 'bytes) ->' fn ft fm
+exit 0
+
+usage:
+  say 'usage: HTTPGET url [-o fn[.ft[.fm]]] [-h host] [-q]'
+  say '  url is http://host[:port]/path (https goes through the TLS bridge)'
+  say '  -o names the CMS file; default comes from the last path segment'
+  say '  -h overrides the Host header (needed by the TLS bridge)'
+  exit 4
+
+/* split url into host, port, path; rejects https and bad forms */
+stripurl:
+  neterr = ''
+  u = url
+  q = pos('#', u)
+  if q > 0 then u = left(u, q - 1)
+  if left(u, 7) = 'http://' then u = substr(u, 8)
+  else if left(u, 8) = 'https://' then do
+    neterr = 'https not supported; use the host bridge'
+    return
+  end
+  else if pos('://', u) > 0 then do
+    neterr = 'unsupported url scheme'
+    return
+  end
+  p = pos('/', u)
+  if p = 0 then do
+    hostport = u
+    path = '/'
+  end
+  else do
+    hostport = left(u, p - 1)
+    path = substr(u, p)
+  end
+  if pos(':', hostport) > 0 then parse var hostport host ':' port
+  else do
+    host = hostport
+    port = 80
+  end
+  if port = '' then port = 80
+  if datatype(port, 'W') = 0 then do
+    neterr = 'bad port in url'
+    return
+  end
+  if host = '' then neterr = 'no host in url'
+  return
+
+resolve: procedure
+  parse arg name
+  if verify(name, '0123456789.') = 0 & pos('.', name) > 0 then return name
+  parse value Socket('GETHOSTBYNAME', name) with rc a b c d
+  if rc \= 0 then return ''
+  do i = 1 to 4
+    ip = value('a' || i)
+    if verify(ip, '0123456789.') = 0 & pos('.', ip) > 0 then return ip
+  end
+  return ''
+
+/* perform one GET; sets code reason loc body chunked neterr */
+do_request: procedure expose ip port hostport path code reason loc,
+    body chunked neterr asc ebc crlf hosthdr
+  parse value Socket('SOCKET','AF_INET','SOCK_STREAM','IPPROTO_TCP') with src s
+  if src \= 0 then do
+    neterr = 'socket create failed rc='src
+    return
+  end
+  parse value Socket('CONNECT', s, 'AF_INET' port ip) with crc .
+  if crc \= 0 then do
+    neterr = 'connect failed rc='crc
+    call Socket 'CLOSE', s
+    return
+  end
+  req = 'GET' path 'HTTP/1.1' || crlf
+  if hosthdr = '' then hosthdr = hostport
+  req = req || 'Host: ' || hosthdr || crlf
+  req = req || 'User-Agent: HTTPGET/1.0 (CMS)' || crlf
+  req = req || 'Accept: */*' || crlf
+  req = req || 'Connection: close' || crlf
+  req = req || crlf
+  req = etoa(req)
+  parse value Socket('SEND', s, req) with src sn
+  if src < 0 then do
+    neterr = 'send failed rc='src
+    call Socket 'CLOSE', s
+    return
+  end
+  buf = ''
+  want = -1
+  seen = 0
+  do while 1
+    parse value Socket('RECV', s, 8192) with rrc rlen rdata
+    if rrc \= 0 then do
+      if rrc < 0 then neterr = 'receive failed rc='rrc
+      leave
+    end
+    if rdata = '' then leave
+    buf = buf || rdata
+    if seen = 0 then do
+      hs = pos('0D0A0D0A'x, buf)
+      if hs > 0 then do
+        seen = 1
+        cl = header('Content-Length', atoe(left(buf, hs - 1)))
+        if datatype(cl, 'W') then want = cl
+      end
+    end
+    if seen = 1 & want >= 0 then do
+      hs = pos('0D0A0D0A'x, buf)
+      if length(buf) - (hs + 3) >= want then leave
+    end
+  end
+  call Socket 'CLOSE', s
+  hs = pos('0D0A0D0A'x, buf)
+  if hs = 0 then do
+    code = 0
+    reason = 'malformed response'
+    neterr = 'malformed response'
+    return
+  end
+  hd = atoe(left(buf, hs - 1))
+  body = substr(buf, hs + 4)
+  if want >= 0 then body = left(body, want)
+  parse var hd status '0D25'x .
+  parse var status 'HTTP/' ver code reason
+  if datatype(code, 'W') = 0 then do
+    code = 0
+    reason = 'bad status line'
+    neterr = 'bad status line'
+    return
+  end
+  loc = header('Location', hd)
+  chunked = header('Transfer-Encoding', hd)
+  if translate(left(chunked, 7)) = 'CHUNKED' then call dechunk
+  return
+
+etoa: procedure expose asc ebc
+  return translate(arg(1), asc, ebc)
+
+atoe: procedure expose asc ebc
+  return translate(arg(1), ebc, asc)
+
+header: procedure
+  parse arg name, block
+  h = translate(block)
+  p = pos(translate(name)':', h)
+  if p = 0 then return ''
+  p = p + length(name) + 1
+  rest = substr(block, p)
+  q = pos('0D25'x, rest)
+  if q = 0 then return strip(rest)
+  return strip(left(rest, q - 1))
+
+/* decode chunked transfer encoding; body is raw ASCII */
+dechunk: procedure expose body asc ebc
+  raw = body
+  out = ''
+  p = 1
+  do while p <= length(raw)
+    q = pos('0A'x, raw, p)
+    if q = 0 then leave
+    line = atoe(substr(raw, p, q - p))
+    hexs = ''
+    j = 1
+    scan = 1
+    do while j <= length(line) & scan = 1
+      c = substr(line, j, 1)
+      if c = '0D'x | c = '0A'x then scan = 0
+      else hexs = hexs || c
+      j = j + 1
+    end
+    k = pos(';', hexs)
+    if k > 0 then hexs = left(hexs, k - 1)
+    hexs = strip(hexs)
+    if hexs = '' then leave
+    n = 0
+    ok = 1
+    i = 1
+    do while i <= length(hexs) & ok = 1
+      d = pos(substr(hexs, i, 1), '0123456789ABCDEF') - 1
+      if d < 0 then ok = 0
+      else n = n * 16 + d
+      i = i + 1
+    end
+    if ok = 0 then leave
+    if n = 0 then leave
+    out = out || substr(raw, q + 1, n)
+    p = q + 1 + n + 2
+  end
+  body = out
+  return
+
+/* resolve a redirect target against the current host and path */
+nexturl: procedure expose loc hostport path url host port
+  t = strip(loc)
+  if left(t, 7) = 'http://' then do
+    url = t
+  end
+  else if left(t, 1) = '/' then do
+    url = 'http://' || hostport || t
+  end
+  else do
+    q = lastpos('/', path)
+    if q > 0 then url = 'http://' || hostport || left(path, q) || t
+    else url = 'http://' || hostport || '/' || t
+  end
+  parse var url '://' u
+  p = pos('/', u)
+  if p = 0 then do
+    hostport = u
+    path = '/'
+  end
+  else do
+    hostport = left(u, p - 1)
+    path = substr(u, p)
+  end
+  if pos(':', hostport) > 0 then parse var hostport host ':' port
+  else do
+    host = hostport
+    port = 80
+  end
+  return
+
+/* make a name legal for CMS: A-Z, 0-9, at most 8 characters */
+cmsname: procedure
+  parse arg s
+  ok = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  s = translate(strip(s))
+  o = ''
+  do i = 1 to length(s)
+    c = substr(s, i, 1)
+    if pos(c, ok) > 0 then o = o || c
+    else o = o || '_'
+  end
+  if length(o) > 8 then o = left(o, 8)
+  return o

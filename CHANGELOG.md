@@ -4,6 +4,15 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Add `cms-execs/HTTPGET.EXEC`: plain HTTP GET from CMS over the REXX
+  `Socket()` API, with `-o fn[.ft[.fm]]`, `-h host` to override the Host
+  header, `-q`, redirect following (relative and absolute `Location`),
+  `Content-Length` and chunked bodies, and a non-2xx exit of 20. HTTPS is
+  reached through the host TLS bridge; verified from CMS against
+  `/healthz` and a 15,735-byte `git-upload-pack` ref advertisement.
+  Text bodies are translated from ASCII to EBCDIC; binary downloads are
+  not supported yet.
+
 - Add `cms-execs/ACCTRPT.EXEC`: reads the CP accounting records that
   `DISKACNT` writes to its 191 disk and reports per-user resource use. Decodes
   record type 1 (sessions, connect seconds, CPU and virtual CPU ms, page reads
