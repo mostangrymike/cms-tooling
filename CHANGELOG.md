@@ -4,6 +4,10 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- `HTTPGET` now reads upstream socket data in 65536-byte chunks, supporting
+  large downloads. Verified from CMS with a 5,000,000-byte binary body: final
+  record was 19264 bytes, head/tail byte-exact, LF preserved.
+
 - Add `HTTPGET -b` for binary downloads: write the body bytes unchanged
   instead of translating to EBCDIC, split into 32768-byte CMS records, and
   default the filetype to `BIN` when none is given. Verified from CMS with a

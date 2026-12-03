@@ -340,7 +340,7 @@ do_request: procedure expose ip connectport hostport path code reason loc,
   want = -1
   seen = 0
   do while 1
-    parse value Socket('RECV', s, 8192) with rrc rlen rdata
+    parse value Socket('RECV', s, 65536) with rrc rlen rdata
     if rrc \= 0 then do
       if rrc < 0 then neterr = 'receive failed rc='rrc
       leave
