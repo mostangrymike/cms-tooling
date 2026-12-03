@@ -33,7 +33,7 @@ SUPPORT_FILES = (
 #: import are added transitively, so a new dependency cannot be forgotten.
 ENTRY_POINTS = (
     "build_cms_tooling.py", "cms_telnet_driver.py", "cms_ftpput.py", "cms_folder.py",
-    "cms_credentials.py", "github_tls_bridge.py",
+    "cms_credentials.py", "github_tls_bridge.py", "https_proxy.py",
     "cms_mdisk_plan.py", "cms_mdisk_directory.py", "cms_mdisk_cp.py",
     "cms_mdisk_inventory.py", "cms_mdisk_lifecycle.py", "cms_mdisk_receipts.py",
     "cms_find_index.py",
@@ -46,6 +46,7 @@ ENTRY_POINTS = (
     "test_cms_execs.py",
     "test_cms_telnet_profile.py",
     "test_github_tls_bridge.py",
+    "test_https_proxy.py",
 )
 
 #: Every tracked Python module that is deliberately not shipped, with the

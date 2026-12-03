@@ -25,11 +25,14 @@ disagrees with this page, this page wins. Last updated 2026-11-26.
   source, profiles, or arguments.
 - Read-only minidisk planner, directory plan, inventory, and receipt-gated
   lifecycle (`cms_mdisk_*`).
-- Host-side plain-HTTP-to-HTTPS bridge with policy/credential boundary
-  (`github_tls_bridge.py`). Restored 2026-11-26 in `http` mode on
-  `192.168.200.1:8443` with closed repository/push allowlists and guest
-  credential pass-through; 44 bridge tests and the 125-test offline build
-  passed. CMS-side bridge use remains unproven.
+- Host-side plain-HTTP-to-HTTPS gateways. `github_tls_bridge.py` enforces
+  GitHub smart-HTTP policy and credentials on `192.168.200.1:8443`.
+  `https_proxy.py` fetches arbitrary public HTTPS GET/HEAD on
+  `192.168.200.1:8444`, verifies upstream certificates, rejects non-public
+  targets unless `--allow-cidr` permits them, and accepts only the guest peer.
+  CMS-side use is proven: `HTTPGET` fetched `https://example.com/`,
+  `https://api.github.com/`, and a `git-upload-pack` ref advertisement through
+  the gateways.
 - CMS↔BFS ASCII text bridge (`cms-execs/CMS2BFS.EXEC`, `cms-execs/BFS2CMS.EXEC`)
   built on `OPENVM PUTBFS`/`GETBFS` with explicit `1047`↔`819` translation;
   round trips verified byte-exact.

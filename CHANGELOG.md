@@ -4,6 +4,14 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Add `https_proxy.py` and `HTTPGET -p`: a general host-side HTTPS fetch
+  proxy. The guest sends absolute-form plain HTTP; the host verifies the
+  upstream certificate and streams the response. GET/HEAD only, no request
+  bodies, public targets by default, guest-peer binding, optional host and
+  CIDR allowlists. Verified from CMS against `https://example.com/`,
+  `https://api.github.com/`, a 404, and a blocked private target; eleven proxy
+  tests pass. See `docs/HTTPS_PROXY.md`.
+
 - Add `cms-execs/HTTPGET.EXEC`: plain HTTP GET from CMS over the REXX
   `Socket()` API, with `-o fn[.ft[.fm]]`, `-h host` to override the Host
   header, `-q`, redirect following (relative and absolute `Location`),

@@ -1,16 +1,24 @@
 /* HTTPGET EXEC - plain HTTP GET for z/VM CMS using REXX Sockets         */
-/* usage: HTTPGET url [-o fn[.ft[.fm]]] [-q]                             */
-/* https is not implemented here; point it at the host TLS bridge.       */
+/* usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host] [-q] */
+/* http is direct; https needs -p and a host TLS proxy (https_proxy.py). */
 /* Body is text: translated to EBCDIC; binary downloads are not.         */
 parse arg args
 url = ''
 outid = ''
 hosthdr = ''
+proxy = ''
+proxyhost = ''
+proxyport = ''
 quiet = 0
 do while args \= ''
   parse var args w args
   select
     when w = '-q' then quiet = 1
+    when w = '-p' then do
+      parse var args w args
+      if w = '' then call usage
+      proxy = w
+    end
     when w = '-h' then do
       parse var args w args
       if w = '' then call usage
@@ -28,6 +36,18 @@ do while args \= ''
   end
 end
 if url = '' then call usage
+if proxy \= '' then do
+  parse var proxy proxyhost ':' proxyport
+  if proxyhost = '' then do
+    say 'HTTPGET: bad proxy'
+    exit 4
+  end
+  if proxyport = '' then proxyport = 8444
+  if datatype(proxyport, 'W') = 0 then do
+    say 'HTTPGET: bad proxy port'
+    exit 4
+  end
+end
 /* EBCDIC 037 <-> ASCII; the socket layer does no translation */
 asc = x2c('000102039C09867F978D8E0B0C0D0E0F101112139D8508871819928F') || ,
   x2c('1C1D1E1F80818283840A171B88898A8B8C0506079091169394959604') || ,
@@ -68,12 +88,14 @@ do while 1
     call Socket 'TERMINATE','HTTPGET'
     exit 20
   end
-  ip = resolve(host)
+  ip = resolve(connecthost)
   if ip = '' then do
-    say 'HTTPGET: cannot resolve' host
+    say 'HTTPGET: cannot resolve' connecthost
     call Socket 'TERMINATE','HTTPGET'
     exit 20
   end
+  if scheme = 'https' then reqtarget = url
+  else reqtarget = path
   neterr = ''
   call do_request
   if neterr \= '' then do
@@ -83,6 +105,16 @@ do while 1
   end
   if code >= 300 & code < 400 & loc \= '' then do
     call nexturl
+    if neterr \= '' then do
+      say 'HTTPGET:' neterr
+      call Socket 'TERMINATE','HTTPGET'
+      exit 20
+    end
+    if scheme = 'https' & proxy = '' then do
+      say 'HTTPGET: https redirect needs -p'
+      call Socket 'TERMINATE','HTTPGET'
+      exit 20
+    end
     iterate
   end
   leave
@@ -150,47 +182,92 @@ if quiet = 0 then ,
 exit 0
 
 usage:
-  say 'usage: HTTPGET url [-o fn[.ft[.fm]]] [-h host] [-q]'
-  say '  url is http://host[:port]/path (https goes through the TLS bridge)'
+  say 'usage: HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host] [-q]'
+  say '  http is direct; https needs -p and the host TLS proxy'
   say '  -o names the CMS file; default comes from the last path segment'
-  say '  -h overrides the Host header (needed by the TLS bridge)'
+  say '  -p is the proxy host[:port], default port 8444'
+  say '  -h overrides the Host header'
   exit 4
 
-/* split url into host, port, path; rejects https and bad forms */
+/* validate the initial url and its proxy requirement */
 stripurl:
   neterr = ''
-  u = url
+  call parseurl url
+  if neterr \= '' then return
+  if scheme = 'https' & proxy = '' then do
+    neterr = 'https needs -p proxyhost[:port]'
+    return
+  end
+  if scheme = 'http' & proxy \= '' then do
+    neterr = 'proxy is only used for https'
+    return
+  end
+  return
+
+/* split url into scheme, host, port, path; pick the connection target */
+parseurl: procedure expose scheme host port path hostport neterr,
+    proxy proxyhost proxyport connecthost connectport url
+  parse arg u
+  neterr = ''
   q = pos('#', u)
   if q > 0 then u = left(u, q - 1)
-  if left(u, 7) = 'http://' then u = substr(u, 8)
+  if left(u, 7) = 'http://' then do
+    scheme = 'http'
+    u = substr(u, 8)
+  end
   else if left(u, 8) = 'https://' then do
-    neterr = 'https not supported; use the host bridge'
-    return
+    scheme = 'https'
+    u = substr(u, 9)
   end
   else if pos('://', u) > 0 then do
     neterr = 'unsupported url scheme'
     return
   end
+  else scheme = 'http'
   p = pos('/', u)
-  if p = 0 then do
+  q = pos('?', u)
+  if p = 0 & q = 0 then do
     hostport = u
     path = '/'
+  end
+  else if p = 0 | (q > 0 & q < p) then do
+    hostport = left(u, q - 1)
+    path = substr(u, q)
   end
   else do
     hostport = left(u, p - 1)
     path = substr(u, p)
   end
+  if left(path, 1) = '?' then path = '/' || path
   if pos(':', hostport) > 0 then parse var hostport host ':' port
   else do
     host = hostport
-    port = 80
+    port = ''
   end
-  if port = '' then port = 80
+  if port = '' then do
+    if scheme = 'https' then port = 443
+    else port = 80
+  end
   if datatype(port, 'W') = 0 then do
     neterr = 'bad port in url'
     return
   end
-  if host = '' then neterr = 'no host in url'
+  if host = '' then do
+    neterr = 'no host in url'
+    return
+  end
+  hostport = host
+  if (scheme = 'http' & port \= 80) | (scheme = 'https' & port \= 443) then ,
+    hostport = host || ':' || port
+  url = scheme || '://' || hostport || path
+  if scheme = 'https' then do
+    connecthost = proxyhost
+    connectport = proxyport
+  end
+  else do
+    connecthost = host
+    connectport = port
+  end
   return
 
 resolve: procedure
@@ -205,20 +282,20 @@ resolve: procedure
   return ''
 
 /* perform one GET; sets code reason loc body chunked neterr */
-do_request: procedure expose ip port hostport path code reason loc,
-    body chunked neterr asc ebc crlf hosthdr
+do_request: procedure expose ip connectport hostport path code reason loc,
+    body chunked neterr asc ebc crlf hosthdr scheme reqtarget
   parse value Socket('SOCKET','AF_INET','SOCK_STREAM','IPPROTO_TCP') with src s
   if src \= 0 then do
     neterr = 'socket create failed rc='src
     return
   end
-  parse value Socket('CONNECT', s, 'AF_INET' port ip) with crc .
+  parse value Socket('CONNECT', s, 'AF_INET' connectport ip) with crc .
   if crc \= 0 then do
     neterr = 'connect failed rc='crc
     call Socket 'CLOSE', s
     return
   end
-  req = 'GET' path 'HTTP/1.1' || crlf
+  req = 'GET' reqtarget 'HTTP/1.1' || crlf
   if hosthdr = '' then hosthdr = hostport
   req = req || 'Host: ' || hosthdr || crlf
   req = req || 'User-Agent: HTTPGET/1.0 (CMS)' || crlf
@@ -337,34 +414,21 @@ dechunk: procedure expose body asc ebc
   return
 
 /* resolve a redirect target against the current host and path */
-nexturl: procedure expose loc hostport path url host port
+nexturl: procedure expose loc hostport path url host port scheme neterr,
+    proxy proxyhost proxyport connecthost connectport
   t = strip(loc)
-  if left(t, 7) = 'http://' then do
+  if left(t, 7) = 'http://' | left(t, 8) = 'https://' then do
     url = t
   end
   else if left(t, 1) = '/' then do
-    url = 'http://' || hostport || t
+    url = scheme || '://' || hostport || t
   end
   else do
     q = lastpos('/', path)
-    if q > 0 then url = 'http://' || hostport || left(path, q) || t
-    else url = 'http://' || hostport || '/' || t
+    if q > 0 then url = scheme || '://' || hostport || left(path, q) || t
+    else url = scheme || '://' || hostport || '/' || t
   end
-  parse var url '://' u
-  p = pos('/', u)
-  if p = 0 then do
-    hostport = u
-    path = '/'
-  end
-  else do
-    hostport = left(u, p - 1)
-    path = substr(u, p)
-  end
-  if pos(':', hostport) > 0 then parse var hostport host ':' port
-  else do
-    host = hostport
-    port = 80
-  end
+  call parseurl url
   return
 
 /* make a name legal for CMS: A-Z, 0-9, at most 8 characters */

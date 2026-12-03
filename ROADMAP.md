@@ -58,8 +58,11 @@ Verified environment facts are in `docs/OE_BFS.md` and
   inspection without FTP (a MODULE cannot round trip through `GETBFS`).
 - **Long-line handling.** CMS records are 80 columns; BFS is byte stream. Pick
   a framing rule and test it at both ends.
-- **No outbound HTTPS.** Keep the gateway pattern; do not attempt native TLS.
-  If the model endpoint is local and plain HTTP, skip the gateway.
+- **Outbound HTTPS.** Done for GET/HEAD: `https_proxy.py` terminates TLS on
+  the host and `HTTPGET -p` speaks plain HTTP to it; verified against
+  `example.com`, `api.github.com`, and a `git-upload-pack` advertisement.
+  Remaining: POST/PUT bodies, binary responses, and per-request auth tokens.
+  Do not attempt native TLS.
 - **Agent harness.** Shell loop that uses `cms` for build and publish, with an
   append-only audit log. Never run generated code in the agent guest; use a
   separate userid with read-only links and CPU/storage caps.

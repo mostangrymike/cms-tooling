@@ -37,6 +37,7 @@ retire.
 |---|---|---|
 | `OE_BFS.md` | current | OpenExtensions/BFS inventory, gaps, logon mount. |
 | `TLS_ASSESSMENT.md` | current | Outbound TLS ceiling and network reach of the 6.3 guest. |
+| `HTTPS_PROXY.md` | current | Host TLS termination for arbitrary guest HTTPS GET/HEAD, safety rails, and limits. |
 | `FIND_DB.md` | current | Minidisk filename database and the `FIND` command on MAINT's A disk. |
 | `TOOLS.md` | current | Native CMS tooling: `PATCH`, `GREP`, exit codes, and the CMS behaviours that break Unix-shaped tools. |
 | `DIRMAINT_REMOVAL.md` | current | DirMaint removal phases, candidate directory, `DIRECTXA`, and the 2026-11-26 GIT600 definition restoration. |

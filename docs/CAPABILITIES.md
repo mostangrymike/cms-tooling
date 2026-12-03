@@ -15,7 +15,7 @@ actually proven. `STATUS.md` remains the only current-state authority;
 - Credentials come from `~/.config/ibm-zvm-cms/credentials.json`; profiles come
   from `~/.config/cms-tooling/cms_profiles.json`. Neither belongs in source,
   arguments, logs, or profiles.
-- The host TLS bridge is the only path from CMS plain HTTP to GitHub HTTPS.
+- Host gateways are the only path from CMS plain HTTP to external HTTPS.
   It stays on the workstation and must not be uploaded to CMS.
 
 ## Capability map
@@ -35,6 +35,7 @@ actually proven. `STATUS.md` remains the only current-state authority;
 | Native patch | `cms-execs/PATCH.EXEC` | Exact-context hunks, backup, dry-run, ambiguity refusal, temp-then-replace writes. | Documented live 2026-11-23. See [TOOLS.md](TOOLS.md). |
 | Native search | `cms-execs/GREP.EXEC` | Case-folding search over accessed CMS files with limits and file-only output. | Documented live 2026-11-23. See [TOOLS.md](TOOLS.md). |
 | TLS bridge | `github_tls_bridge.py` | Raw `relay`; policy-enforcing smart-HTTP `http`; `/healthz`; repo/push allowlists; pass-through or host-held auth; framing/limits; redacted request logs. | Offline tested; host health/discovery verified 2026-11-26. Live CMS clone/pull/push remains unproven in this checkout. See [BRIDGE.md](../BRIDGE.md). |
+| HTTPS fetch proxy | `https_proxy.py` | TLS termination on the host; GET/HEAD; public-address guard; guest-peer binding; optional host/CIDR allowlists. | Live from CMS 2026-12-03: `example.com`, `api.github.com`, 404, and private-target rejection. See [HTTPS_PROXY.md](HTTPS_PROXY.md). |
 | Offline build | `build_cms_tooling.py` | Import-closure manifest, isolated extracted tests, reproducible archive bytes, hash verification, optional credential scan. | Offline proven; never contacts CMS. |
 | C utilities | `cms-utils/` | CMSED/CMSAWK C89 sources and fixtures. | Outside the Python bundle. Current snapshot has not been requalified live. |
 
@@ -150,7 +151,7 @@ Rules for evidence:
 
 - The host TLS bridge was restored in `http` mode on `192.168.200.1:8443` with
   closed repo/push allowlists. Local health/discovery, 44 bridge tests, and the
-  full 125-test offline build passed; CMS-side bridge use remains unproven.
+  full 125-test offline build passed; CMS-side bridge use was proven 2026-12-03 for HTTPS GET.
 - Native `PATCH`, `GREP`, `COMPARE`, `TYPE`, `COPYFILE`, `LISTFILE`, FTP, and
   `DIRECTXA` were used to restore the missing `MAINT 0600` GIT600 definition.
   The active `CANDGD` web-console candidate had dropped both `MDISK 600` and
@@ -160,6 +161,10 @@ Rules for evidence:
   All temporary runtime/ref/worktree replacements were restored from `M301BK`
   backups and verified identical. This is target evidence for those tests only,
   not a production rollout.
+- 2026-12-03: `https_proxy.py` and `HTTPGET -p` were exercised from CMS:
+  `https://example.com/` (200, 577 bytes), `https://api.github.com/` (200,
+  2396 bytes), `https://example.com/nope` (404), and
+  `https://192.168.200.1:8444/` (403 private target). Eleven proxy tests pass.
 - At operator request, the ten CMS A sed/awk fixtures `S2TSCR`, `S2TDATA`,
   `T1`–`T6`, and `D1`/`D2` were erased only after packing them into
   `CMSUTTST VMARC A`. Final `STATE`/`VMARC LIST` checks confirmed all ten are
@@ -182,7 +187,7 @@ Rules for evidence:
   the Python build or canonical status.
 - The initial inventory was source/test-based. Live CMS/FTP operations used
   for the 2026-11-26 recovery are recorded in the operational-proof section;
-  no live GitHub operation was run. CMS-side TLS-bridge use remains unproven.
+  no live GitHub operation was run. CMS-side HTTPS GET through the host gateways was proven 2026-12-03.
 
 ## Validation performed for this inventory
 

@@ -31,7 +31,7 @@ path is one command.
 | build C | `MKMODULE.EXEC`, `CMSCLNK`, `GCC370` | toolchain on `MAINT 29D`; `c89` in OE has no compiler |
 | batch job | `CMSBATCH` (class G, defined, not logged on) | submit work without holding the one Telnet line |
 | transfer | `cms_ftpput.py` | anonymous FTP, host staging directory |
-| fetch over HTTP | `HTTPGET url [-o fn[.ft[.fm]]] [-h host]` | REXX `Socket()`; plain HTTP, HTTPS through the TLS bridge |
+| fetch over HTTP | `HTTPGET url [-o fn[.ft[.fm]]] [-p proxy[:port]] [-h host]` | REXX `Socket()`; HTTPS through `https_proxy.py` |
 
 OE gaps worth remembering (`docs/OE_BFS.md`): no `patch`, `git`, `jq`,
 `base64`, `sha256sum`, `curl`; `tar` is broken; `c89` has no compiler.
