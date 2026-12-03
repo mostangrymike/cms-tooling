@@ -414,13 +414,6 @@ class CmsSession:
         self._ensure_cms(timeout=timeout)
         return "connected"
 
-    def _cms_ready_probe(self) -> bool:
-        try:
-            result = self.command("QUERY CMSLEVEL", timeout=25, stream=False)
-        except CmsTimeout:
-            return False
-        return "CMS Level" in result.output
-
     def _ensure_cms(self, timeout: float = 60.0) -> None:
         last = ""
         for attempt in range(4):
@@ -532,21 +525,6 @@ class CmsSession:
 
     def __exit__(self, *exc_info) -> None:
         self.close()
-
-    # -- convenience ------------------------------------------------------
-
-    def run_lines(self, commands: Iterable[str], *, timeout: float = 120.0,
-                  continue_on_error: bool = False) -> list[CommandResult]:
-        results = []
-        for command in commands:
-            command = command.strip()
-            if not command or command.startswith("#"):
-                continue
-            result = self.command(command, timeout=timeout)
-            results.append(result)
-            if not result.ok and not continue_on_error:
-                break
-        return results
 
 
 # ---------------------------------------------------------------------------

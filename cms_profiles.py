@@ -14,9 +14,8 @@ Profile management for CMS tooling destinations (telnet/ftp).
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-from typing import Iterator, Optional, Tuple
+from typing import Optional, Tuple
 
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / "cms-tooling"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "cms_profiles.json"
@@ -39,10 +38,6 @@ def get_profile(name: Optional[str] = None, path: Optional[str | Path] = None) -
         if prof.get("name") == name:
             return prof
     return None
-
-def list_profiles(path: Optional[str | Path] = None) -> list:
-    data = load_profiles(path)
-    return data.get("profiles", [])
 
 def read_profile_ftp_destination(name: Optional[str] = None, path: Optional[str | Path] = None) -> Optional[Tuple[str, int]]:
     prof = get_profile(name, path)

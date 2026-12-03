@@ -4,6 +4,12 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Remove dead code: unused `run_lines` and `_cms_ready_probe` methods,
+  `cms_ftpput.get_files`, `cms_profiles.list_profiles`, and
+  `MinidiskReceiptStore.plan_deletion`; unused `Iterator`/`os`/`types`
+  imports; unused `spool_webrdr_id` and `spool_webrdr_last` REXX procedures;
+  and the byte-identical duplicate `cmsawk-v07-draft.c`. Wrap two over-80
+  `NTP.EXEC` lines. 125 tests and the offline build pass.
 - Record the operator-requested CMS A sed/awk test-fixture cleanup. Only
   `S2TSCR`, `S2TDATA`, `T1`–`T6`, and `D1`/`D2` were erased, after packing all ten
   into `CMSUTTST VMARC A`; final `STATE`/`VMARC LIST` checks confirmed absence and

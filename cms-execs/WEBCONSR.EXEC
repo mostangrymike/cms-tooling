@@ -923,32 +923,6 @@ api_spool_read: procedure expose cfg. sess.
     '"output":"'json_esc(out)'","note":"'json_esc(note)'"}'
   return
 
-spool_webrdr_id: procedure
-  parse arg want
-  parse value run_cmd('CP QUERY RDR WEBCONS ALL') with . '|' out
-  id = want
-  found = 0
-  do while out \= ''
-    parse var out line '0A'x out
-    line = strip(line)
-    if line = '' then iterate
-    parse var line . f .
-    if \datatype(strip(f),'W') then iterate
-    id = strip(f)
-    found = 1
-    if strip(f) = strip(want) then return strip(f)
-  end
-  if found then return id
-  parse value run_cmd('CP QUERY RDR *') with . '|' out2
-  do while out2 \= ''
-    parse var out2 line '0A'x out2
-    line = strip(line)
-    parse var line . f .
-    if \datatype(strip(f),'W') then iterate
-    id = strip(f)
-  end
-  return id
-
 spool_last_id: procedure
   parse arg out
   id = ''
@@ -961,10 +935,6 @@ spool_last_id: procedure
     id = strip(f)
   end
   return id
-
-spool_webrdr_last: procedure
-  parse value run_cmd('CP QUERY RDR WEBCONS ALL') with . '|' out
-  return spool_last_id(out)
 
 api_syslog: procedure expose cfg. sess. ev. evn known. ev_init
   parse arg cs, tok

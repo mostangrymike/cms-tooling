@@ -59,14 +59,16 @@ end
 say 'NTP: server' server 'ip' ip 'port' port
 
 /* query */
-parse value ntpquery(ip, port, timeout) with rc offsetMs delayMs stratum srvEpoch .
+parse value ntpquery(ip, port, timeout) with,
+  rc offsetMs delayMs stratum srvEpoch .
 if rc \= 0 then do
   say 'NTP: query failed rc='rc
   call Socket 'TERMINATE','NTPCLIEN'
   exit 2
 end
 tzs = gettzoffset()
-realOffsetMs = format((srvEpoch - (baseday(date('B'))+time('S')) + tzs) * 1000,,0)
+now = baseday(date('B')) + time('S')
+realOffsetMs = format((srvEpoch - now + tzs) * 1000,,0)
 say 'NTP: stratum' stratum 'offset_ms' realOffsetMs 'delay_ms' delayMs
 say 'NTP: server_utc' epoch2iso(srvEpoch)
 

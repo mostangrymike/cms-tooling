@@ -132,18 +132,6 @@ def put_files(files: list[tuple[str, str]], profile_name: str | None = None, ver
         put_files_on_session(session, files, profile_name=profile_name, verbose=verbose)
 
 
-def get_files(files: list[tuple[str, str]], profile_name: str | None = None, verbose: bool = True) -> None:
-    """GET FTP files into CMS as fixed 80-byte source records.
-
-    `files` is a list of (remote_ftp_name, local_cms_fileid) pairs. The local
-    ID can include an explicit mode; new files default to mode A otherwise.
-    """
-    with CmsSession(log_path="/tmp/cms_driver.log",
-                    on_line=print if verbose else None) as session:
-        session.connect()
-        get_files_on_session(session, files, profile_name=profile_name, verbose=verbose)
-
-
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="CMS FTP put/get helper with profiles (no env vars)")

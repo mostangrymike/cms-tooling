@@ -1,7 +1,6 @@
 import json
 import os
 import tempfile
-import types
 import sys
 import unittest
 

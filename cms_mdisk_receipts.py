@@ -12,7 +12,6 @@ import uuid
 from cms_mdisk_lifecycle import (
     _verify_receipt,
     create_ownership_receipt,
-    plan_minidisk_deletion,
 )
 
 
@@ -197,28 +196,6 @@ class OwnershipReceiptStore:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
             finally:
                 os.close(lock_fd)
-
-    def plan_deletion(
-        self,
-        receipt_id,
-        inventory,
-        usage_evidence,
-        *,
-        active_directory_identity_confirmed,
-        confirmation,
-        now=None,
-    ):
-        """Plan deletion using only locally stored ownership and replay state."""
-        return plan_minidisk_deletion(
-            self.load_receipt(receipt_id),
-            self.load_key(),
-            inventory,
-            usage_evidence,
-            active_directory_identity_confirmed=active_directory_identity_confirmed,
-            consumed_receipt_ids=self.consumed_receipt_ids(),
-            confirmation=confirmation,
-            now=now,
-        )
 
     def _write_consumed_ledger(self, entries):
         temporary = self.state_dir / f".consumed-{secrets.token_hex(8)}.tmp"
