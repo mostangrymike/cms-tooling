@@ -1,0 +1,128 @@
+/* ACCTRPT EXEC - report CP accounting records collected by DISKACNT    */
+/* usage: ACCTRPT [filemode]      default filemode is X                  */
+/* Fields per z/VM: Accounting Record Formats (types 1, 2, D).           */
+parse arg fm .
+if fm = '' then fm = 'X'
+numeric digits 12
+nusers = 0
+files = 0
+recs = 0
+n1 = 0
+n2 = 0
+nd = 0
+splines = 0
+sppunch = 0
+spread = 0
+'MAKEBUF'
+'LISTFILE ACCOUNT $A*' fm '(LIFO'
+q = queued()
+do q
+  parse pull fn ft f .
+  if ft = '' then iterate
+  'EXECIO * DISKR' fn ft fm '(FINIS STEM R.'
+  if rc \= 0 then do
+    say 'ACCTRPT: cannot read' fn ft fm 'rc='rc
+    iterate
+  end
+  files = files + 1
+  do i = 1 to R.0
+    rec = R.i
+    recs = recs + 1
+    typ = substr(rec,79,2)
+    if typ = '01' then do
+      n1 = n1 + 1
+      uid = strip(substr(rec,1,8))
+      if uid = '' then iterate
+      call adduser uid
+      ses.k = ses.k + 1
+      conn.k = conn.k + bin4(substr(rec,29,4))
+      cpu.k = cpu.k + bin4(substr(rec,33,4))
+      vcpu.k = vcpu.k + bin4(substr(rec,37,4))
+      pgrd.k = pgrd.k + bin4(substr(rec,41,4))
+      pgwr.k = pgwr.k + bin4(substr(rec,45,4))
+      vio.k = vio.k + bin4(substr(rec,49,4))
+      sppunch = sppunch + bin4(substr(rec,53,4))
+      splines = splines + bin4(substr(rec,57,4))
+      spread = spread + bin4(substr(rec,61,4))
+    end
+    else if typ = '02' then n2 = n2 + 1
+    else if typ = '0D' then nd = nd + 1
+  end
+end
+'DROPBUF'
+/* sort users by CPU milliseconds, highest first */
+do i = 1 to nusers - 1
+  do j = i + 1 to nusers
+    if cpu.j > cpu.i then do
+      t = u.i;   u.i = u.j;     u.j = t
+      t = ses.i; ses.i = ses.j; ses.j = t
+      t = conn.i; conn.i = conn.j; conn.j = t
+      t = cpu.i; cpu.i = cpu.j; cpu.j = t
+      t = vcpu.i; vcpu.i = vcpu.j; vcpu.j = t
+      t = pgrd.i; pgrd.i = pgrd.j; pgrd.j = t
+      t = pgwr.i; pgwr.i = pgwr.j; pgwr.j = t
+      t = vio.i; vio.i = vio.j; vio.j = t
+    end
+  end
+end
+say 'ACCTRPT: files' files 'records' recs
+say '  type 01 VM resource .....' n1
+say '  type 02 dedicated device' n2
+say '  type 0D CPU capability ..' nd
+say ''
+say 'User       Ses    Connect      CPU s   VCPU s   PgRd   PgWr   VirtIO'
+say '--------   ---   ----------   ------   ------   ----   ----   ------'
+tc = 0
+tv = 0
+tp = 0
+tq = 0
+tr = 0
+ts = 0
+do k = 1 to nusers
+  say left(u.k,8) right(ses.k,5) '  ' fmttime(conn.k) ,
+      right(format(cpu.k/1000,,1),8) right(format(vcpu.k/1000,,1),8) ,
+      right(pgrd.k,6) right(pgwr.k,6) right(vio.k,7)
+  tc = tc + conn.k
+  tv = tv + cpu.k
+  tp = tp + vcpu.k
+  tq = tq + pgrd.k
+  tr = tr + pgwr.k
+  ts = ts + vio.k
+end
+say '--------   ---   ----------   ------   ------   ----   ----   ------'
+say 'TOTAL' right(n1,7) '  ' fmttime(tc) ,
+    right(format(tv/1000,,1),8) right(format(tp/1000,,1),8) ,
+    right(tq,6) right(tr,6) right(ts,7)
+say ''
+say 'Spool: print lines' splines 'cards punched' sppunch 'cards read' spread
+exit 0
+
+adduser:
+  arg id
+  do k = 1 to nusers
+    if u.k = id then return
+  end
+  nusers = nusers + 1
+  k = nusers
+  u.k = id
+  ses.k = 0
+  conn.k = 0
+  cpu.k = 0
+  vcpu.k = 0
+  pgrd.k = 0
+  pgwr.k = 0
+  vio.k = 0
+  return
+
+bin4:
+  arg s
+  if substr(s,1,1) = '40'x then return 0
+  return c2d(s)
+
+fmttime:
+  arg s
+  h = s % 3600
+  s = s // 3600
+  m = s % 60
+  s = s // 60
+  return right(h,2,'0')':'right(m,2,'0')':'right(s,2,'0')

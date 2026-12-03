@@ -4,6 +4,12 @@ Newest first. What landed, not proof claims. Detailed work log is `NOTES.md`.
 
 ## Unreleased
 
+- Add `cms-execs/ACCTRPT.EXEC`: reads the CP accounting records that
+  `DISKACNT` writes to its 191 disk and reports per-user resource use. Decodes
+  record type 1 (sessions, connect seconds, CPU and virtual CPU ms, page reads
+  and writes, virtual and completed I/O, spool counts) plus type 2 and type D
+  counts, per the z/VM Accounting Record Formats tables. Aggregates all
+  `ACCOUNT $A*` files and sorts users by CPU time.
 - Remove dead code: unused `run_lines` and `_cms_ready_probe` methods,
   `cms_ftpput.get_files`, `cms_profiles.list_profiles`, and
   `MinidiskReceiptStore.plan_deletion`; unused `Iterator`/`os`/`types`
